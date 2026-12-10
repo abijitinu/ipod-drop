@@ -106,7 +106,7 @@ struct NowPlayingBar: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .help(player.isPlaying ? "Pause" : "Play")
-            .disabled(LibraryStore.shared.tracks.isEmpty)
+            .disabled(LibraryStore.shared.songs.isEmpty)
             Button(action: player.next) { Image(systemName: "forward.fill") }
                 .help("Next")
                 .disabled(player.current == nil)

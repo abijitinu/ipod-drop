@@ -24,10 +24,13 @@ struct TrackActionsMenu: View {
             }
             Divider()
             Button("Get Info", systemImage: "info.circle") { store.infoRequest = Set(ids) }
-            Button(ids.count == 1 ? "Fix Info…" : "Fix Info for \(ids.count) Songs…", systemImage: "wand.and.sparkles") {
-                store.fixInfoRequest = ids
+            // Fix Info searches music catalogues, so it isn't offered for podcasts or audiobooks.
+            if !tracks.contains(where: { $0.spokenKind != nil }) {
+                Button(ids.count == 1 ? "Fix Info…" : "Fix Info for \(ids.count) Songs…", systemImage: "wand.and.sparkles") {
+                    store.fixInfoRequest = ids
+                }
+                .disabled(blocked)
             }
-            .disabled(blocked)
 
             Menu("Add to Playlist", systemImage: "text.badge.plus") {
                 Button("New Playlist…", systemImage: "plus") { store.newPlaylistRequest = ids }
@@ -38,6 +41,19 @@ struct TrackActionsMenu: View {
                 }
             }
             .disabled(blocked)
+
+            let spoken = SpokenKind.shared(tracks)
+            if spoken != nil || tracks.allSatisfy(\.isAudio) {
+                Menu("Move to", systemImage: "arrow.right.square") {
+                    if spoken != nil {
+                        Button("Music", systemImage: "music.note") { Task { await store.move(ids, to: nil) } }
+                    }
+                    ForEach(SpokenKind.allCases.filter { $0 != spoken }) { kind in
+                        Button(kind.title, systemImage: kind.symbol) { Task { await store.move(ids, to: kind) } }
+                    }
+                }
+                .disabled(blocked)
+            }
 
             if let playlist {
                 Button("Remove from Playlist", systemImage: "minus.circle") {
@@ -56,7 +72,7 @@ struct TrackActionsMenu: View {
 
             Divider()
 
-            Button(ids.count == 1 ? "Remove from iPod…" : "Remove \(ids.count) Songs from iPod…",
+            Button(ids.count == 1 ? "Remove from iPod…" : "Remove \(ids.count) \(tracks.contains { $0.spokenKind != nil } ? "Items" : "Songs") from iPod…",
                    systemImage: "trash", role: .destructive) {
                 store.removalRequest = ids
             }

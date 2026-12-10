@@ -113,7 +113,7 @@ final class PlayerController {
     func togglePlayPause() {
         if current == nil {
             // Nothing queued yet: start the library from the top.
-            play(LibraryStore.shared.tracks.sorted { ($0.artist, $0.album, $0.trackNumber) < ($1.artist, $1.album, $1.trackNumber) })
+            play(LibraryStore.shared.songs.sorted { ($0.artist, $0.album, $0.trackNumber) < ($1.artist, $1.album, $1.trackNumber) })
             return
         }
         isPlaying ? pause() : resume()
@@ -212,6 +212,10 @@ final class PlayerController {
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         duration = Double(track.lengthMs) / 1000
         currentTime = 0
+        // Podcasts and audiobooks carry on from where the iPod stopped (unless that's the very end).
+        if track.spokenKind != nil, track.bookmarkMs > 0, track.bookmarkMs < track.lengthMs - 10_000 {
+            seek(to: Double(track.bookmarkMs) / 1000)
+        }
         player.play()
         isPlaying = true
         artwork = nil

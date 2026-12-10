@@ -15,6 +15,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +27,13 @@ from iOpenPod.app.device_controller import DeviceOperation
 from iOpenPod.app.core.settings.definitions import DRAFT_ALL_CHANGES
 from iOpenPod.app.artwork_import import import_artwork
 from iOpenPod.app.library_workspace import TrackArtworkEdit, TrackUpdate
+from iOpenPod.app.track_conversion import convert_track_to_podcast
 from iOpenPod.app.sync_controller import SyncController
 from iOpenPod.app.library_write import WriteProgress
 from iOpenPod.app.library_write_controller import LibraryWriteController, PreparationState
 from iOpenPod.app.models.artwork import ArtworkRequest
 from iPodDB.library.editing import TrackFieldEdit
+from iPodDB.library.models import MediaKind, MediaType
 from iPodDB.library.playlists import (
     PlaylistKind, SmartField, SmartLimitSort, SmartLimitUnit, SmartMediaKind, SmartOperator,
     SmartPlaylist, SmartPlaylistLimit, SmartRule, SmartRuleGroup,
@@ -131,8 +134,15 @@ def _blocked_ipod_volume() -> str | None:
 
 
 def _other_writer_running() -> bool:
-    out = subprocess.run(["pgrep", "-f", "bin/iopenpod"], capture_output=True, text=True).stdout
+    # "[b]in" so this never matches another engine running the same pgrep.
+    out = subprocess.run(["pgrep", "-f", "[b]in/iopenpod"], capture_output=True, text=True).stdout
     return bool(out.strip())
+
+
+# What files can be on the iPod: its media type, and the genre given when there is none.
+KINDS = {"music": (MediaType.AUDIO, ""), "podcast": (MediaType.PODCAST, "Podcast"),
+         "audiobook": (MediaType.AUDIOBOOK, "Audiobook")}
+DEFAULT_GENRES = {genre for _, genre in KINDS.values() if genre}
 
 
 def _track_json(t) -> dict[str, Any]:
@@ -157,6 +167,9 @@ def _track_json(t) -> dict[str, Any]:
         "playCount": n(t.play_count), "rating": n(t.rating), "artworkId": n(t.artwork_id),
         "dateAdded": n(m.date_added), "lastPlayed": n(m.last_played),
         "isAudio": any(getattr(mt, "name", "") == "AUDIO" for mt in t.media_types),
+        "isPodcast": t.media_kind is MediaKind.PODCAST,
+        "isAudiobook": t.media_kind is MediaKind.AUDIOBOOK,
+        "releaseDate": n(m.release_date), "bookmarkMs": n(m.bookmark_time_ms),
         "location": s(m.location),
     }
 
@@ -353,6 +366,7 @@ class Engine(QObject):
             "tracks.edit": self.tracks_edit,
             "tracks.remove": self.tracks_remove,
             "tracks.editMany": self.tracks_edit_many,
+            "tracks.setKind": self.tracks_set_kind,
         }
 
 
@@ -759,7 +773,8 @@ class Engine(QObject):
             reply({})
             return
         self.workspace.apply_track_edits(
-            tuple(TrackUpdate(i, tuple(edits)) for i in ids), self.workspace.edit_revision
+            tuple(TrackUpdate(i, (*edits, *self._show_edit(i, params.get("fields")))) for i in ids),
+            self.workspace.edit_revision
         )
         self._commit(reply, {"edited": len(ids)})
 
@@ -772,6 +787,52 @@ class Engine(QObject):
             edits.append(TrackFieldEdit(FIELD_PATHS.get(name, name), kind(value)))
         return tuple(edits)
 
+    def _show_edit(self, track_id: int, fields: dict) -> tuple:
+        """An episode's album is its show: keep the iPod's show name the same."""
+        track = self.workspace.track(track_id)
+        if track is None or track.media_kind is not MediaKind.PODCAST or not (fields or {}).get("album"):
+            return ()
+        return (TrackFieldEdit("show", str(fields["album"])),)
+
+    def tracks_set_kind(self, params: dict, reply: Reply) -> None:
+        """Move tracks between Music, Podcasts and Audiobooks."""
+        self._require_idle()
+        kind = str(params["kind"])
+        if kind not in KINDS:
+            raise EngineError(f"Unknown kind: {kind}")
+        changed = self._set_kind(self._track_ids(params["ids"]), kind)
+        self._commit(reply, {"changed": changed})
+
+    def _set_kind(self, ids, kind: str) -> int:
+        """Reclassify tracks in the draft; the audio and its tags stay as they are."""
+        media_type, default_genre = KINDS[kind]
+        updates = []
+        for track_id in dict.fromkeys(ids):
+            track = self.workspace.track(track_id)
+            # Videos (and video podcasts) stay where they are.
+            if track is None or media_type in track.media_types \
+                    or not any(t in track.media_types for t, _ in KINDS.values()):
+                continue
+            genre = "" if track.genre in DEFAULT_GENRES else track.genre
+            if kind == "podcast":
+                new = convert_track_to_podcast(replace(track, genre=genre))
+                edits = {"album": new.album, "genre": new.genre, "show": new.show,
+                         "metadata.category": new.metadata.category, "metadata.played": new.metadata.played,
+                         "metadata.podcast": True,
+                         "metadata.release_date": track.metadata.release_date or track.metadata.date_added}
+            else:
+                spoken = kind == "audiobook"
+                edits = {"genre": genre or default_genre, "show": "", "metadata.category": "",
+                         "metadata.podcast": False, "metadata.skip_shuffle": spoken,
+                         "metadata.remember_position": spoken}
+                if spoken:
+                    edits["album"] = track.album.strip() or track.title
+            updates.append(TrackUpdate(track_id, tuple(TrackFieldEdit(k, v) for k, v in edits.items())))
+        if updates:
+            self.workspace.apply_track_edits(tuple(updates), self.workspace.edit_revision,
+                                             media_type=media_type)
+        return len(updates)
+
     def tracks_edit_many(self, params: dict, reply: Reply) -> None:
         """Different fields (and optional cover art) per song, saved in one write.
 
@@ -782,7 +843,7 @@ class Engine(QObject):
         ids = self._track_ids([item["id"] for item in items])
         changed = 0
         for track_id, item in zip(ids, items):
-            edits = self._field_edits(item.get("fields"))
+            edits = (*self._field_edits(item.get("fields")), *self._show_edit(track_id, item.get("fields")))
             artwork = None
             if item.get("artworkPath"):
                 try:
@@ -861,14 +922,19 @@ class Engine(QObject):
         self._require_active()
         if _other_writer_running():
             raise EngineError("Quit iOpenPod first; only one app should write to the iPod.")
-        files = expand([Path(p) for p in params.get("paths", [])])
+        kind = str(params.get("kind") or "music")
+        if kind not in KINDS:
+            raise EngineError(f"Unknown kind: {kind}")
+        paths = [Path(p) for p in params.get("paths", [])]
+        files = expand(paths)
+        folders = {f: f.parent.name for f in files if f not in paths}
         if not files:
             raise EngineError("No audio files found in what you dropped.")
         playlist_id = params.get("playlistId")
         new_name = (params.get("newPlaylist") or "").strip() or None
         if playlist_id is not None:
             self._playlist(playlist_id)
-        self.send_queue.append((files, playlist_id, new_name, reply))
+        self.send_queue.append((files, playlist_id, new_name, kind, folders, reply))
         self.emit("send.queued", {"files": len(files)})
         self._pump_send()
 
@@ -877,7 +943,7 @@ class Engine(QObject):
         if (not self.send_queue or self.importing or self.write is not None or active is None
                 or self.devices.busy or self.workspace.locked):
             return
-        files, playlist_id, new_name, reply = self.send_queue.pop(0)
+        files, playlist_id, new_name, kind, folders, reply = self.send_queue.pop(0)
         self.importing = True
         revision = self.workspace.edit_revision
         tracks = (*active.library.tracks, *self.workspace.tracks)
@@ -885,9 +951,9 @@ class Engine(QObject):
             files, active.profile,
             tuple(t.metadata.location for t in tracks),
             {song_key(t.title, t.artist, t.album): t.track_id for t in self.workspace.tracks},
-            Path(self.work_dir.name),
+            Path(self.work_dir.name), kind=kind, folders=folders,
         )
-        self.current_send = (revision, playlist_id, new_name, reply)
+        self.current_send = (revision, playlist_id, new_name, kind, reply)
         job.signals.item.connect(self._send_item, Qt.ConnectionType.QueuedConnection)
         job.signals.progress.connect(self._send_progress, Qt.ConnectionType.QueuedConnection)
         job.signals.done.connect(self._send_done, Qt.ConnectionType.QueuedConnection)
@@ -909,7 +975,8 @@ class Engine(QObject):
         context, self.current_send = self.current_send, None
         self._imported(outcome, *context)
 
-    def _imported(self, outcome: ImportOutcome, revision, playlist_id, new_name, reply: Reply) -> None:
+    def _imported(self, outcome: ImportOutcome, revision, playlist_id, new_name, kind,
+                  reply: Reply) -> None:
         self.importing = False
         if outcome.error:
             reply(error=f"Could not add songs: {outcome.error}")
@@ -923,6 +990,10 @@ class Engine(QObject):
                 self.workspace.add_songs(tuple(outcome.songs), revision)
             by_location = {t.metadata.location.casefold(): t.track_id for t in self.workspace.tracks}
             ordered = [ref if isinstance(ref, int) else by_location[ref] for ref in outcome.order]
+            if kind != "music":
+                # Files already on the iPod as songs move instead of being skipped.
+                summary["moved"] = self._set_kind([i for i in outcome.order if isinstance(i, int)], kind)
+                summary["skipped"] -= summary["moved"]
             if ordered and new_name:
                 self.workspace.create(PlaylistKind.PLAYLIST, new_name, track_ids=tuple(dict.fromkeys(ordered)))
                 summary["playlist"] = new_name

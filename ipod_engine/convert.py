@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,6 +18,8 @@ LOSSLESS_CODECS = {
     "flac", "alac", "ape", "wavpack", "tta", "mlp", "truehd", "dsd_lsbf", "dsd_msbf",
 }
 AAC_BITRATE = "256k"
+SPOKEN_KBPS_PER_CHANNEL = 64  # plenty for speech; keeps long audiobooks small
+AUDIBLE_SUFFIXES = {".aa", ".aax", ".aaxc"}
 
 
 class ConversionError(Exception):
@@ -64,15 +67,20 @@ def probe(path: Path) -> AudioInfo:
     )
 
 
-def convert(source: Path, out_dir: Path) -> Path:
+def convert(source: Path, out_dir: Path, spoken: bool = False) -> Path:
     """Write an iPod-compatible .m4a for source into out_dir and return its path."""
+    if source.suffix.lower() in AUDIBLE_SUFFIXES:
+        raise ConversionError("Audible files are copy-protected, so they can't be added")
     info = probe(source)
     # Each conversion gets its own folder: several run at once, and the file keeps
     # its original name (it becomes the title when the song has no title tag).
     folder = Path(tempfile.mkdtemp(prefix="convert-", dir=out_dir))
     target = folder / f"{source.stem}.m4a"
 
-    if info.lossless:
+    if spoken:
+        channels = min(max(info.channels, 1), 2)
+        audio = ["-c:a", "aac", "-b:a", f"{SPOKEN_KBPS_PER_CHANNEL * channels}k"]
+    elif info.lossless:
         audio = ["-c:a", "alac", "-sample_fmt", "s16p"]
     else:
         audio = ["-c:a", "aac", "-b:a", AAC_BITRATE]
@@ -93,14 +101,20 @@ def convert(source: Path, out_dir: Path) -> Path:
     raise ConversionError(f"ffmpeg failed for {source.name}: {result.stderr.strip()[-300:]}")
 
 
+def _natural(path: Path) -> list:
+    """Sort "Chapter 2" before "Chapter 10"."""
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part)
+            for part in re.split(r"(\d+)", str(path).casefold())]
+
+
 def expand(paths: list[Path]) -> list[Path]:
     """Dropped files plus audio files found inside dropped folders, in a stable order."""
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
-            files += sorted(p for p in path.rglob("*")
+            files += sorted((p for p in path.rglob("*")
                             if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
-                            and not p.name.startswith("._"))
+                            and not p.name.startswith("._")), key=_natural)
         elif path.is_file():
             files.append(path)
     return files

@@ -4,15 +4,17 @@ enum SidebarItem: Hashable {
     case songs, albums, artists, genres, recentlyAdded, marked, duplicates
     /// The iPod page (storage and listening), from the iPod at the top of the sidebar.
     case device
+    case spoken(SpokenKind)
     case playlist(String)
 }
 
 /// The Manage window: sidebar of library sections and playlists, content, and inspector.
 struct LibraryView: View {
     private let store = LibraryStore.shared
-    // `-openSection duplicates` or `device` opens a section at launch (for testing the window).
+    // `-openSection duplicates`, `podcasts`, `audiobooks` or `device` opens a section at launch (for testing the window).
     @State private var section: SidebarItem? =
-        ["duplicates": .duplicates, "device": .device][UserDefaults.standard.string(forKey: "openSection") ?? ""] ?? .songs
+        ["duplicates": .duplicates, "podcasts": .spoken(.podcast),
+         "audiobooks": .spoken(.audiobook), "device": .device][UserDefaults.standard.string(forKey: "openSection") ?? ""] ?? .songs
     @State private var selection = Set<Track.ID>()
     @State private var search = ""
     @State private var showInspector = false
@@ -83,7 +85,7 @@ struct LibraryView: View {
     private var detail: some View {
         switch section ?? .songs {
         case .songs:
-            SongsTable(tracks: filtered(store.tracks), selection: $selection, showInspector: $showInspector)
+            SongsTable(tracks: filtered(store.songs), selection: $selection, showInspector: $showInspector)
         case .recentlyAdded:
             SongsTable(tracks: filtered(store.recentlyAdded), selection: $selection, showInspector: $showInspector,
                        groupedByDay: true, initialSort: [])
@@ -95,11 +97,15 @@ struct LibraryView: View {
         case .duplicates:
             DuplicatesView(groups: filteredGroups, selection: $selection, showInspector: $showInspector)
         case .albums:
-            AlbumsView(tracks: filtered(store.tracks), selection: $selection, showInspector: $showInspector)
+            AlbumsView(tracks: filtered(store.songs), selection: $selection, showInspector: $showInspector)
         case .artists:
-            GroupedView(kind: .artist, tracks: filtered(store.tracks), selection: $selection, showInspector: $showInspector)
+            GroupedView(kind: .artist, tracks: filtered(store.songs), selection: $selection, showInspector: $showInspector)
         case .genres:
-            GroupedView(kind: .genre, tracks: filtered(store.tracks), selection: $selection, showInspector: $showInspector)
+            GroupedView(kind: .genre, tracks: filtered(store.songs), selection: $selection, showInspector: $showInspector)
+        case .spoken(let kind):
+            SongsTable(tracks: filtered(store.spoken(kind)), selection: $selection, showInspector: $showInspector,
+                       sections: sections(kind), spoken: kind, initialSort: [])
+                .id(kind)
         case .playlist(let id):
             if let playlist = store.playlist(id: id) {
                 // Live playlists fill themselves, so they can't be edited or reordered by hand.
@@ -122,14 +128,37 @@ struct LibraryView: View {
         }
     }
 
+    /// A header per show (newest episode first) or per book (parts in order).
+    private func sections(_ kind: SpokenKind) -> [TrackSection] {
+        Dictionary(grouping: filtered(store.spoken(kind)), by: \.displayAlbum)
+            .map { name, tracks in
+                let sorted = kind == .podcast
+                    ? tracks.sorted { $0.releaseDate > $1.releaseDate }
+                    : tracks.sorted { a, b in
+                        (a.discNumber, a.trackNumber) != (b.discNumber, b.trackNumber)
+                            ? (a.discNumber, a.trackNumber) < (b.discNumber, b.trackNumber)
+                            : a.title.localizedStandardCompare(b.title) == .orderedAscending
+                    }
+                let time = Format.longDuration(ms: tracks.reduce(0) { $0 + $1.lengthMs })
+                let detail = switch (kind, tracks.count) {
+                case (.podcast, _): kind.count(tracks.count)
+                case (.audiobook, 1): time
+                case (.audiobook, _): "\(tracks.count) parts, \(time)"
+                }
+                return TrackSection(id: name, title: "\(name) · \(detail)", tracks: sorted)
+            }
+            .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
     /// Duplicate groups with at least one copy matching the search.
     private var filteredGroups: [DuplicateGroup] {
         let shown = Set(filtered(store.duplicateGroups.flatMap(\.all)).map(\.id))
         return store.duplicateGroups.filter { $0.all.contains { shown.contains($0.id) } }
     }
 
-    /// Where "Add Music" sends files by default: the playlist on screen, else the library.
+    /// Where "Add Music" sends files by default: the playlist, Podcasts or Audiobooks on screen, else the library.
     private var currentTarget: SendTarget {
+        if case .spoken(let kind) = section { return .spoken(kind) }
         if case .playlist(let id) = section, let playlist = store.playlist(id: id), playlist.isRegular {
             return .playlist(id: playlist.id, name: playlist.name)
         }
@@ -146,6 +175,7 @@ struct LibraryView: View {
         case .albums: "Albums"
         case .artists: "Artists"
         case .genres: "Genres"
+        case .spoken(let kind): kind.title
         case .playlist(let id): store.playlist(id: id)?.name ?? "Playlist"
         }
     }
@@ -157,10 +187,12 @@ struct LibraryView: View {
         case .marked: store.markedTracks
         case .recentlyAdded: store.recentlyAdded
         case .duplicates: store.duplicateGroups.flatMap(\.all)
-        default: store.tracks
+        case .spoken(let kind): store.spoken(kind)
+        default: store.songs
         }
         let total = tracks.reduce(0) { $0 + $1.lengthMs }
-        return "\(Format.songs(tracks.count)), \(Format.longDuration(ms: total))"
+        let count = if case .spoken(let kind) = section { kind.count(tracks.count) } else { Format.songs(tracks.count) }
+        return "\(count), \(Format.longDuration(ms: total))"
     }
 
     @ToolbarContentBuilder
@@ -177,12 +209,18 @@ struct LibraryView: View {
             Button("Fix Info", systemImage: "wand.and.sparkles") { fixInfo() }
                 .help(selection.isEmpty ? "Look up song info and cover art for every song here"
                                         : "Look up song info and cover art for the selected songs")
-                .disabled(store.editBlocker != nil || store.tracks.isEmpty)
+                .disabled(store.editBlocker != nil || store.tracks.isEmpty || fixInfoIsForSpoken)
         }
         ToolbarItem(placement: .primaryAction) {
             Button("Info", systemImage: "info.circle") { showInspector.toggle() }
                 .help("Show song info")
         }
+    }
+
+    /// Fix Info searches music catalogues, so it's off for podcasts and audiobooks.
+    private var fixInfoIsForSpoken: Bool {
+        if case .spoken = section { return true }
+        return selection.contains { store.tracksByID[$0]?.spokenKind != nil }
     }
 
     /// The selected songs, or everything in the current view (filtered by search).
@@ -196,9 +234,10 @@ struct LibraryView: View {
         case .recentlyAdded: store.recentlyAdded
         case .marked: store.markedTracks
         case .duplicates: store.duplicateGroups.flatMap(\.all)
-        default: store.tracks
+        case .spoken(let kind): store.spoken(kind)
+        default: store.songs
         }
-        store.fixInfoRequest = filtered(shown).map(\.id)
+        store.fixInfoRequest = filtered(shown).filter { $0.spokenKind == nil }.map(\.id)
     }
 
     @ViewBuilder
@@ -244,10 +283,22 @@ private struct Sidebar: View {
             }
             Section("Library") {
                 libraryRow("Recently Added", "clock", .recentlyAdded, tracks: store.recentlyAdded)
-                libraryRow("Songs", "music.note", .songs, tracks: store.tracks)
-                libraryRow("Albums", "square.stack", .albums, tracks: store.tracks)
-                libraryRow("Artists", "music.microphone", .artists, tracks: store.tracks)
-                libraryRow("Genres", "guitars", .genres, tracks: store.tracks)
+                libraryRow("Songs", "music.note", .songs, tracks: store.songs)
+                libraryRow("Albums", "square.stack", .albums, tracks: store.songs)
+                libraryRow("Artists", "music.microphone", .artists, tracks: store.songs)
+                libraryRow("Genres", "guitars", .genres, tracks: store.songs)
+                ForEach(SpokenKind.allCases) { kind in
+                    SpokenRow(kind: kind)
+                        .tag(SidebarItem.spoken(kind))
+                        .contextMenu {
+                            Button("Open", systemImage: "arrow.right.circle") { selection = .spoken(kind) }
+                            Button("Add \(kind.title)…", systemImage: "plus") {
+                                selection = .spoken(kind)
+                                store.showAddMusic = true
+                            }
+                            .disabled(store.editBlocker != nil)
+                        }
+                }
                 if !store.markedTracks.isEmpty {
                     Label(LibraryStore.markedPlaylistName, systemImage: "star.slash")
                         .badge(store.markedTracks.count)
@@ -579,20 +630,54 @@ private struct PlaylistRow: View {
     private func accept(_ providers: [NSItemProvider]) {
         let target = playlist
         Task {
-            var urls: [URL] = []
-            var strings: [String] = []
-            for provider in providers {
-                if provider.hasItemConformingToTypeIdentifier("public.file-url"),
-                   let url = try? await provider.loadFileURL() {
-                    urls.append(url)
-                } else if let text = try? await provider.loadString() {
-                    strings.append(text)
-                }
-            }
-            let ids = TrackDrag.ids(from: strings)
+            let (urls, ids) = await providers.dropped()
             if !ids.isEmpty { await store.add(ids, to: target) }
             if !urls.isEmpty { store.send(urls, to: .playlist(id: target.id, name: target.name)) }
         }
+    }
+}
+
+/// Podcasts or Audiobooks in the sidebar: files dropped here go in that menu on the
+/// iPod, and songs dragged here from a list move there.
+private struct SpokenRow: View {
+    private let store = LibraryStore.shared
+    let kind: SpokenKind
+    @State private var isTargeted = false
+
+    var body: some View {
+        Label(kind.title, systemImage: kind.symbol)
+            .badge(store.spoken(kind).count)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color.brand, lineWidth: isTargeted ? 2 : 0)
+                    .padding(-3)
+            )
+            .help("What's in the \(kind.title) menu on your iPod. Drop audio files here to add them.")
+            .onDrop(of: [.fileURL, .plainText], isTargeted: $isTargeted) { providers in
+                Task {
+                    let (urls, ids) = await providers.dropped()
+                    if !ids.isEmpty { await store.move(ids, to: kind) }
+                    if !urls.isEmpty { store.send(urls, to: .spoken(kind)) }
+                }
+                return true
+            }
+    }
+}
+
+private extension [NSItemProvider] {
+    /// Files from Finder and songs dragged from a list.
+    func dropped() async -> (urls: [URL], trackIDs: [String]) {
+        var urls: [URL] = []
+        var strings: [String] = []
+        for provider in self {
+            if provider.hasItemConformingToTypeIdentifier("public.file-url"),
+               let url = try? await provider.loadFileURL() {
+                urls.append(url)
+            } else if let text = try? await provider.loadString() {
+                strings.append(text)
+            }
+        }
+        return (urls, TrackDrag.ids(from: strings))
     }
 }
 

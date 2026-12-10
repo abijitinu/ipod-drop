@@ -44,14 +44,19 @@ struct AddMusicSheet: View {
         }
     }
 
+    private var spoken: SpokenKind? {
+        if case .spoken(let kind) = target { kind } else { nil }
+    }
+
     // MARK: Pieces
 
     private var header: some View {
         HStack(spacing: 14) {
             DeviceImage(path: store.device.image, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Add Music to \(store.device.name ?? "iPod")").font(.title3.weight(.semibold))
-                Text("Anything the iPod can't play is converted automatically.")
+                Text("Add \(spoken?.title ?? "Music") to \(store.device.name ?? "iPod")").font(.title3.weight(.semibold))
+                Text(spoken.map { "They go in the \($0.title) menu on your iPod, which remembers your place." }
+                     ?? "Anything the iPod can't play is converted automatically.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -64,7 +69,7 @@ struct AddMusicSheet: View {
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(isTargeted ? Color.brand : .secondary)
                 .symbolEffect(.bounce, value: isTargeted)
-            Text(isTargeted ? "Release to add" : "Drag songs or folders here")
+            Text(isTargeted ? "Release to add" : (spoken.map { "Drag \($0.title.lowercased()) or folders here" } ?? "Drag songs or folders here"))
                 .font(.headline)
             Text("MP3, AAC, Apple Lossless, FLAC, WAV, AIFF, Opus and more")
                 .font(.caption)
@@ -129,6 +134,9 @@ struct AddMusicSheet: View {
             Menu {
                 Picker("Add to", selection: $target) {
                     Label("Library only", systemImage: "music.note.house").tag(SendTarget.library)
+                    ForEach(SpokenKind.allCases) { kind in
+                        Label(kind.title, systemImage: kind.symbol).tag(SendTarget.spoken(kind))
+                    }
                     if case .newPlaylist(let name) = target {
                         Label("\(name) (new)", systemImage: "music.note.list").tag(target)
                     }

@@ -25,9 +25,19 @@ nonisolated struct Track: Decodable, Identifiable, Hashable {
     var artworkId: Int
     var dateAdded: Int
     var lastPlayed: Int
+    /// Music (podcasts, videos and audiobooks are false).
     var isAudio: Bool
+    /// In the iPod's Podcasts menu. The album is the show.
+    var isPodcast: Bool
+    /// In the iPod's Audiobooks menu. The album is the book.
+    var isAudiobook: Bool
+    var releaseDate: Int
+    /// Where the iPod stopped playing an episode or audiobook.
+    var bookmarkMs: Int
     /// File on the iPod, relative to its mount point (e.g. iPod_Control/Music/F12/ABCD.mp3).
     var location: String
+
+    var spokenKind: SpokenKind? { isPodcast ? .podcast : isAudiobook ? .audiobook : nil }
 
     var displayTitle: String { title.isEmpty ? "Untitled" : title }
     var displayArtist: String { artist.isEmpty ? "Unknown Artist" : artist }
@@ -150,6 +160,8 @@ nonisolated struct SendResult: Decodable {
     var added: Int
     var skipped: Int
     var failed: Int
+    /// Songs already on the iPod that moved to Podcasts or Audiobooks.
+    var moved: Int?
     var playlist: String?
     var saved: Bool
 }
@@ -206,14 +218,39 @@ nonisolated struct SendItem: Identifiable, Equatable {
 }
 
 /// Where dropped music goes.
+/// Files the iPod keeps apart from songs, in their own menus, remembering your place.
+nonisolated enum SpokenKind: String, CaseIterable, Identifiable {
+    case podcast, audiobook
+
+    var id: Self { self }
+    var title: String { self == .podcast ? "Podcasts" : "Audiobooks" }
+    var symbol: String { self == .podcast ? "dot.radiowaves.left.and.right" : "book.closed" }
+    /// What the album field means for these.
+    var albumLabel: String { self == .podcast ? "Show" : "Book" }
+
+    func count(_ count: Int) -> String {
+        let unit = self == .podcast ? "episode" : "audiobook file"
+        return "\(count.formatted()) \(unit)\(count == 1 ? "" : "s")"
+    }
+
+    /// The kind all of these share, if they do.
+    static func shared(_ tracks: [Track]) -> SpokenKind? {
+        guard let first = tracks.first?.spokenKind, tracks.allSatisfy({ $0.spokenKind == first }) else { return nil }
+        return first
+    }
+}
+
 nonisolated enum SendTarget: Hashable {
     case library
     case playlist(id: String, name: String)
     case newPlaylist(name: String)
+    /// The iPod's Podcasts or Audiobooks menu instead of songs.
+    case spoken(SpokenKind)
 
     var name: String? {
         switch self {
         case .library: nil
+        case .spoken(let kind): kind.title
         case .playlist(_, let name), .newPlaylist(let name): name
         }
     }

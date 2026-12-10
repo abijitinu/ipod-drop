@@ -37,7 +37,7 @@ struct InspectorView: View {
                 HStack(spacing: 14) {
                     artwork
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(tracks.count == 1 ? tracks[0].displayTitle : "\(tracks.count) songs")
+                        Text(tracks.count == 1 ? tracks[0].displayTitle : SpokenKind.shared(tracks)?.count(tracks.count) ?? "\(tracks.count) songs")
                             .font(.headline).lineLimit(2)
                         Text(tracks.count == 1 ? tracks[0].displayArtist : Format.longDuration(ms: tracks.reduce(0) { $0 + $1.lengthMs }))
                             .foregroundStyle(.secondary).lineLimit(1)
@@ -56,7 +56,7 @@ struct InspectorView: View {
             Section("Details") {
                 textRow("Title", \.title)
                 textRow("Artist", \.artist, suggest: .artist)
-                textRow("Album", \.album, suggest: .album)
+                textRow(SpokenKind.shared(tracks)?.albumLabel ?? "Album", \.album, suggest: .album)
                 textRow("Album Artist", \.albumArtist, suggest: .albumArtist)
                 textRow("Genre", \.genre, suggest: .genre)
                 textRow("Composer", \.composer, suggest: .composer)
@@ -96,7 +96,7 @@ struct InspectorView: View {
                 Button("Revert") { draft = original }
                     .disabled(draft == original)
                 Button("Fix Info…", systemImage: "wand.and.sparkles") { store.fixInfoRequest = tracks.map(\.id) }
-                    .disabled(store.editBlocker != nil)
+                    .disabled(store.editBlocker != nil || tracks.contains { $0.spokenKind != nil })
                     .help("Look these songs up in the iTunes catalogue")
                 Spacer()
                 Button(saving ? "Saving…" : "Save to iPod", action: save)

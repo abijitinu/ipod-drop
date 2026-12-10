@@ -178,8 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Look up details and cover art for the whole library (the sheet asks how first).
     func fixAllInfo() {
         showLibrary()
-        guard store.editBlocker == nil, !store.tracks.isEmpty else { return }
-        store.fixInfoRequest = store.tracks.map(\.id)
+        guard store.editBlocker == nil, !store.songs.isEmpty else { return }
+        store.fixInfoRequest = store.songs.map(\.id)
     }
 
     func chooseFiles() {

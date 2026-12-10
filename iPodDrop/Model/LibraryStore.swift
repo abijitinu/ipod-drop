@@ -16,10 +16,17 @@ final class LibraryStore {
     private(set) var device = DeviceStatus.disconnected
     private(set) var tracks: [Track] = [] {
         didSet {
+            songs = tracks.filter { $0.spokenKind == nil }
+            podcasts = tracks.filter(\.isPodcast)
+            audiobooks = tracks.filter(\.isAudiobook)
             duplicateGroups = Duplicates.groups(tracks)
             suggestions = FieldSuggestions(tracks)
         }
     }
+    /// Everything except podcasts and audiobooks: what Songs, Albums, Artists and Genres show.
+    private(set) var songs: [Track] = []
+    private(set) var podcasts: [Track] = []
+    private(set) var audiobooks: [Track] = []
     /// Names already on the iPod, offered while typing in the Info panel.
     private(set) var suggestions = FieldSuggestions()
     /// Songs on the iPod more than once, each with the copy worth keeping first.
@@ -173,7 +180,7 @@ final class LibraryStore {
     /// Songs added in the last 90 days, newest first (Recently Added, shown by day).
     var recentlyAdded: [Track] {
         let since = Int(Date().addingTimeInterval(-90 * 86400).timeIntervalSince1970)
-        return tracks.filter { $0.dateAdded >= since }.sorted { $0.dateAdded > $1.dateAdded }
+        return songs.filter { $0.dateAdded >= since }.sorted { $0.dateAdded > $1.dateAdded }
     }
 
     var regularPlaylists: [Playlist] {
@@ -335,7 +342,7 @@ final class LibraryStore {
     /// Playlist ids can change after a save; keep the chosen target by name.
     private func reconcileSendTarget() {
         switch sendTarget {
-        case .library:
+        case .library, .spoken:
             break
         case .playlist(let id, let name):
             if let match = playlist(id: id) ?? regularPlaylists.first(where: { $0.name == name }) {
@@ -361,21 +368,24 @@ final class LibraryStore {
         case .library: break
         case .playlist(let id, _): params["playlistId"] = id
         case .newPlaylist(let name): params["newPlaylist"] = name
+        case .spoken(let kind): params["kind"] = kind.rawValue
         }
         clearActivityTask?.cancel()
         Task {
             do {
                 let result = try await engine.call("send.add", params, as: SendResult.self)
-                finish(.done(Self.summary(result)))
+                finish(.done(Self.summary(result, target)))
             } catch {
                 finish(.failed(error.localizedDescription))
             }
         }
     }
 
-    private static func summary(_ r: SendResult) -> String {
+    private static func summary(_ r: SendResult, _ target: SendTarget) -> String {
+        let spoken: SpokenKind? = if case .spoken(let kind) = target { kind } else { nil }
         var parts: [String] = []
-        if r.added > 0 { parts.append("Added \(r.added) song\(r.added == 1 ? "" : "s")") }
+        if r.added > 0 { parts.append("Added \(spoken?.count(r.added) ?? Format.songs(r.added))") }
+        if let moved = r.moved, moved > 0 { parts.append("\(Format.songs(moved)) moved to \(target.name ?? "Music")") }
         if r.skipped > 0 { parts.append("\(r.skipped) already on iPod") }
         if r.failed > 0 { parts.append("\(r.failed) failed") }
         var text = parts.isEmpty ? "Nothing to add" : parts.joined(separator: ", ")
@@ -470,6 +480,13 @@ final class LibraryStore {
     func edit(_ trackIDs: [String], fields: [String: Any]) async -> Bool {
         guard !fields.isEmpty else { return true }
         return await perform("tracks.edit", ["ids": trackIDs, "fields": fields])
+    }
+
+    func spoken(_ kind: SpokenKind) -> [Track] { kind == .podcast ? podcasts : audiobooks }
+
+    /// Move tracks to the iPod's Podcasts or Audiobooks menu, or (nil) back to Music.
+    func move(_ trackIDs: [String], to kind: SpokenKind?) async {
+        await perform("tracks.setKind", ["ids": trackIDs, "kind": kind?.rawValue ?? "music"])
     }
 
     /// Per-song field changes and cover art, saved to the iPod in one write.

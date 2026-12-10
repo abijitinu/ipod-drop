@@ -6,20 +6,20 @@
     <description>Updates for iPod Drop</description>
     <language>en</language>
     <item>
-      <title>Version 2.8.2</title>
-      <pubDate>Mon, 23 Nov 2026 19:24:37 +0000</pubDate>
-      <sparkle:version>282</sparkle:version>
-      <sparkle:shortVersionString>2.8.2</sparkle:shortVersionString>
+      <title>Version 2.9</title>
+      <pubDate>Thu, 10 Dec 2026 00:34:19 +0000</pubDate>
+      <sparkle:version>290</sparkle:version>
+      <sparkle:shortVersionString>2.9</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/abijitinu/ipod-drop/releases/tag/v2.8.2</sparkle:fullReleaseNotesLink>
-      <description><![CDATA[<h3>iPod Drop 2.8.2</h3>
+      <sparkle:fullReleaseNotesLink>https://github.com/abijitinu/ipod-drop/releases/tag/v2.9</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<h3>iPod Drop 2.9</h3>
 <ul>
-<li><b>Recently Added playlist.</b> A live playlist on your iPod with your 50 newest songs, next to Never Played and On Repeat. It's on by default; turn it off in Settings.</li>
-<li><b>Pick matches by their cover.</b> In Fix Info, click a match to see every suggestion as a card with its cover art, album, year and length, and pick the right one at a glance.</li>
-<li><b>Faster Fix Info.</b> Albums are looked up side by side, and cover art downloads in parallel when you apply.</li>
-<li><b>Faster saving of cover art.</b> Changing covers rewrites your iPod's artwork files; iPod Drop now checks them once instead of up to six times, so these saves take about a third of the time.</li>
+<li><b>Podcasts.</b> Drop audio files on Podcasts in the sidebar and they go in your iPod's own Podcasts menu, grouped by show, remembering where you stopped in each episode.</li>
+<li><b>Audiobooks.</b> Drop M4B or MP3 books on Audiobooks. A folder of parts becomes one book, in the right order, and M4B chapters are kept.</li>
+<li><b>Move to.</b> Right-click songs already on your iPod to move them to Podcasts or Audiobooks, or back to Music.</li>
+<li><b>Kept apart from your music.</b> Podcasts and audiobooks stay out of Songs, Albums, Artists, your automatic playlists and song shuffle, and have their own colours in Storage.</li>
 </ul>]]></description>
-      <enclosure url="https://github.com/abijitinu/ipod-drop/releases/download/v2.8.2/iPod-Drop-2.8.2.zip" sparkle:edSignature="D2ucGx4Xtmtbk2QiufvCfkG47mavA4ke69tb6R4B75QJaMdIcBKGKHm4x012JgJfyZwQTBudRi5+KX64lIi5CQ==" length="174772291" type="application/octet-stream"/>
+      <enclosure url="https://github.com/abijitinu/ipod-drop/releases/download/v2.9/iPod-Drop-2.9.zip" sparkle:edSignature="ynsNIZlPkDXWw2/rZzEQF63wp9sYxdXQtQcKkhNUJb/iX1OTv1YZ+QBCdWp1enieeQRL3vEkxDwF1IHjEGwwCA==" length="174817444" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

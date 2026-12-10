@@ -85,9 +85,13 @@ struct DeviceOverview: View {
         let total = store.device.totalBytes ?? 0
         let free = store.device.availableBytes ?? 0
         let music = store.tracks.filter(\.isAudio).reduce(Int64(0)) { $0 + Int64($1.sizeBytes) }
-        let video = store.tracks.filter { !$0.isAudio }.reduce(Int64(0)) { $0 + Int64($1.sizeBytes) }
-        let other = max(0, total - free - music - video)
+        let video = store.songs.filter { !$0.isAudio }.reduce(Int64(0)) { $0 + Int64($1.sizeBytes) }
+        let podcasts = store.podcasts.reduce(Int64(0)) { $0 + Int64($1.sizeBytes) }
+        let audiobooks = store.audiobooks.reduce(Int64(0)) { $0 + Int64($1.sizeBytes) }
+        let other = max(0, total - free - music - video - podcasts - audiobooks)
         var segments = [Segment(name: "Music", value: Double(music), color: .brand, detail: Format.bytes(music))]
+        if podcasts > 0 { segments.append(Segment(name: "Podcasts", value: Double(podcasts), color: .orange, detail: Format.bytes(podcasts))) }
+        if audiobooks > 0 { segments.append(Segment(name: "Audiobooks", value: Double(audiobooks), color: .teal, detail: Format.bytes(audiobooks))) }
         if video > 0 { segments.append(Segment(name: "Video", value: Double(video), color: .purple, detail: Format.bytes(video))) }
         // Everything else on the disk: files that aren't songs in the library, such as
         // leftovers from other apps, notes, games or files you copied to it.

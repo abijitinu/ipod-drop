@@ -57,6 +57,9 @@ struct SendView: View {
             Menu {
                 Picker("Add to", selection: $store.sendTarget) {
                     Label("Library only", systemImage: "music.note.house").tag(SendTarget.library)
+                    ForEach(SpokenKind.allCases) { kind in
+                        Label(kind.title, systemImage: kind.symbol).tag(SendTarget.spoken(kind))
+                    }
                     if case .newPlaylist(let name) = store.sendTarget {
                         Label("\(name) (new)", systemImage: "music.note.list").tag(store.sendTarget)
                     }
@@ -76,11 +79,24 @@ struct SendView: View {
                 }
             } label: {
                 Label(store.sendTarget.name ?? "Library only",
-                      systemImage: store.sendTarget == .library ? "music.note.house" : "music.note.list")
+                      systemImage: targetSymbol)
             }
             .menuStyle(.button)
             .glassButtonStyle()
             .fixedSize()
+        }
+    }
+
+    private var dropPrompt: String {
+        if case .spoken(let kind) = store.sendTarget { return "Drop \(kind.title.lowercased()) here" }
+        return "Drop music here"
+    }
+
+    private var targetSymbol: String {
+        switch store.sendTarget {
+        case .library: "music.note.house"
+        case .spoken(let kind): kind.symbol
+        case .playlist, .newPlaylist: "music.note.list"
         }
     }
 
@@ -91,7 +107,7 @@ struct SendView: View {
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(isTargeted ? Color.brand : .secondary)
                     .symbolEffect(.bounce, value: isTargeted)
-                Text(isTargeted ? "Release to add" : "Drop music here")
+                Text(isTargeted ? "Release to add" : dropPrompt)
                     .font(.headline)
                 Text(store.sendTarget.name.map { "Into “\($0)”" } ?? "MP3, AAC, ALAC, FLAC, WAV, Opus or folders")
                     .font(.caption)

@@ -14,13 +14,15 @@ struct SongsTable: View {
     var sections: [TrackSection]?
     /// Songs marked "Keep" (the copy of a duplicate that stays).
     var keepIDs: Set<String> = []
+    /// These are podcasts or audiobooks: dropped files become the same.
+    var spoken: SpokenKind?
 
     @State private var sortOrder: [KeyPathComparator<Track>]
     @State private var isTargeted = false
 
     init(tracks: [Track], selection: Binding<Set<Track.ID>>, showInspector: Binding<Bool>,
          playlist: Playlist? = nil, groupedByDay: Bool = false,
-         sections: [TrackSection]? = nil, keepIDs: Set<String> = [],
+         sections: [TrackSection]? = nil, keepIDs: Set<String> = [], spoken: SpokenKind? = nil,
          initialSort: [KeyPathComparator<Track>]? = nil) {
         self.tracks = tracks
         _selection = selection
@@ -29,6 +31,7 @@ struct SongsTable: View {
         self.groupedByDay = groupedByDay
         self.sections = sections
         self.keepIDs = keepIDs
+        self.spoken = spoken
         // nil = artist, album, track order; [] = keep the given order (playlists, albums)
         _sortOrder = State(initialValue: initialSort
             ?? [KeyPathComparator(\.artist), KeyPathComparator(\.album), KeyPathComparator(\.trackNumber)])
@@ -162,9 +165,15 @@ struct SongsTable: View {
         .overlay {
             if tracks.isEmpty {
                 ContentUnavailableView {
-                    Label(playlist == nil ? "No Songs" : "Empty Playlist", systemImage: "music.note")
+                    if let spoken {
+                        Label("No \(spoken.title)", systemImage: spoken.symbol)
+                    } else {
+                        Label(playlist == nil ? "No Songs" : "Empty Playlist", systemImage: "music.note")
+                    }
                 } description: {
-                    Text("Drag music here from Finder, or drop it on the iPod icon in the menu bar.")
+                    Text(spoken.map {
+                        "Drag \($0.title.lowercased()) here from Finder. They go in the \($0.title) menu on your iPod, which remembers where you stopped in each one."
+                    } ?? "Drag music here from Finder, or drop it on the iPod icon in the menu bar.")
                 }
             }
         }
@@ -180,7 +189,7 @@ struct SongsTable: View {
             if let playlist {
                 store.send(urls, to: .playlist(id: playlist.id, name: playlist.name))
             } else {
-                store.send(urls, to: .library)
+                store.send(urls, to: spoken.map(SendTarget.spoken) ?? .library)
             }
             return true
         } isTargeted: { isTargeted = $0 }
